@@ -19,6 +19,26 @@ All notable changes to the KeyBeacon Zephyr module are documented here. The modu
 Because consumers pin an exact tag, publishing a new version never affects an existing build
 until that consumer bumps its `revision`.
 
+## [1.3.1] — 2026-11-28
+
+**PATCH** release — fixes the KBP 1.3 `KeymapData` payload introduced in 1.3.0, which rendered
+an empty keymap on the consumer app. No UUID or payload-layout change versus the 1.3.0 contract;
+this makes the implementation actually match that contract.
+
+### Fixed
+
+- **`key_entry` wire size.** `key_entry` is 12 bytes (`int16 x,y,r,rx,ry` + `uint8 w,h`), but
+  `data_size` and the per-key offsets were computed as 10, truncating the trailing keycode block
+  and corrupting app-side parsing. `BUILD_ASSERT`s now pin `sizeof(key_entry)==12` and
+  `sizeof(binding_entry)==5`.
+- **Missing `zmk,physical-layout` fallback.** When a shield defines only a matrix-transform (no
+  physical-layout node), `zmk_physical_layouts_get_selected()` returns `-ENODEV`, so `key_count`
+  was `0` and the entire payload was empty. It now falls back to `ZMK_KEYMAP_LEN`, so bindings are
+  still exposed with a synthetic linear layout.
+- **Init-order race.** The payload was built in `SYS_INIT(..., APPLICATION, ...)`, the same
+  priority as `zmk_physical_layouts_init()`. It is now built lazily on the first GATT read of
+  `KeymapMeta`/`KeymapData`, after all layouts are initialised.
+
 ## [1.2.1] — 2026-11-26
 
 **PATCH** release — fixes the build guard that silently compiled KeyBeacon out of every

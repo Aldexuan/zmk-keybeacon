@@ -427,6 +427,7 @@ static ssize_t link_slot_read(struct bt_conn *conn, const struct bt_gatt_attr *a
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_KEYMAP)
 
 #include <zephyr/sys/crc.h>
+#include <zmk/matrix.h>
 #include <zmk/physical_layouts.h>
 
 struct __packed key_entry {
@@ -439,11 +440,15 @@ struct __packed key_entry {
     int16_t  ry;
 };
 
+BUILD_ASSERT(sizeof(struct key_entry) == 12, "key_entry must stay 12 bytes on the wire");
+
 struct __packed binding_entry {
     uint8_t  behavior_id;
     uint16_t param1;
     uint16_t param2;
 };
+
+BUILD_ASSERT(sizeof(struct binding_entry) == 5, "binding_entry must stay 5 bytes on the wire");
 
 enum kbp_behavior_id {
     KBP_BHV_KP           = 0x01,
@@ -527,6 +532,8 @@ static uint16_t build_keymap_data(uint8_t *buf, uint16_t max_len) {
 
     if (layout) {
         key_count = (uint8_t)layout->keys_len;
+    } else {
+        key_count = (uint8_t)ZMK_KEYMAP_LEN;
     }
     for (zmk_keymap_layer_index_t l = 0; ; l++) {
         zmk_keymap_layer_id_t id = zmk_keymap_layer_index_to_id(l);
@@ -534,7 +541,8 @@ static uint16_t build_keymap_data(uint8_t *buf, uint16_t max_len) {
         layer_count++;
     }
 
-    uint16_t data_size = (uint16_t)(10u * key_count + 5u * (uint32_t)layer_count * key_count);
+    uint16_t data_size = (uint16_t)(sizeof(struct key_entry) * key_count +
+                                    sizeof(struct binding_entry) * (uint32_t)layer_count * key_count);
     if (data_size > max_len) return 0;
 
     uint16_t off = 0;
@@ -600,8 +608,10 @@ static uint8_t build_keymap_meta(uint8_t *meta_buf, const uint8_t *data_buf, uin
     struct zmk_physical_layout const *const *layouts = NULL;
     size_t layout_count = zmk_physical_layouts_get_list(&layouts);
     int sel = zmk_physical_layouts_get_selected();
-    if (sel >= 0 && (size_t)sel < layout_count && layouts) {
+    if (sel >= 0 && (size_t)sel < layout_count && layouts && layouts[sel]->keys_len > 0) {
         key_count = (uint16_t)layouts[sel]->keys_len;
+    } else {
+        key_count = (uint16_t)ZMK_KEYMAP_LEN;
     }
 
     for (zmk_keymap_layer_index_t l = 0; ; l++) {
@@ -636,18 +646,25 @@ static uint8_t build_keymap_meta(uint8_t *meta_buf, const uint8_t *data_buf, uin
     return off;
 }
 
-static void build_keymap_payload(void) {
-    keymap_data_len = build_keymap_data(keymap_data_buf, CONFIG_ZMK_KEYBEACON_KEYMAP_MAX_BYTES);
-    keymap_meta_len = build_keymap_meta(keymap_meta_buf, keymap_data_buf, keymap_data_len);
+static bool keymap_payload_built = false;
+
+static void ensure_keymap_payload(void) {
+    if (!keymap_payload_built) {
+        keymap_data_len = build_keymap_data(keymap_data_buf, CONFIG_ZMK_KEYBEACON_KEYMAP_MAX_BYTES);
+        keymap_meta_len = build_keymap_meta(keymap_meta_buf, keymap_data_buf, keymap_data_len);
+        keymap_payload_built = true;
+    }
 }
 
 static ssize_t read_keymap_meta(struct bt_conn *conn, const struct bt_gatt_attr *attr,
                                 void *buf, uint16_t len, uint16_t offset) {
+    ensure_keymap_payload();
     return bt_gatt_attr_read(conn, attr, buf, len, offset, keymap_meta_buf, keymap_meta_len);
 }
 
 static ssize_t read_keymap_data(struct bt_conn *conn, const struct bt_gatt_attr *attr,
                                 void *buf, uint16_t len, uint16_t offset) {
+    ensure_keymap_payload();
     return bt_gatt_attr_read(conn, attr, buf, len, offset, keymap_data_buf, keymap_data_len);
 }
 
@@ -859,9 +876,6 @@ static int keybeacon_init(void) {
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_BATTERY)
     batt_build_payload(batt_payload_cache);
     k_work_schedule(&batt_floor_work, K_SECONDS(1));
-#endif
-#if IS_ENABLED(CONFIG_ZMK_KEYBEACON_KEYMAP)
-    build_keymap_payload();
 #endif
     return 0;
 }
