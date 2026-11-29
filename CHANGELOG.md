@@ -19,6 +19,24 @@ All notable changes to the KeyBeacon Zephyr module are documented here. The modu
 Because consumers pin an exact tag, publishing a new version never affects an existing build
 until that consumer bumps its `revision`.
 
+## [1.3.2] — 2026-11-28
+
+**PATCH** release — fixes an empty `KeymapData` (AA6) read even though `KeymapMeta` (AA5)
+reported a correct `key_count`. Discovered with `conformance/keymap_probe_macos.py`, which read
+`key_count=38` from AA5 but `0` bytes from AA6 on a live TOTEM.
+
+### Fixed
+
+- **`build_keymap_data` / `build_keymap_meta` layout selection diverged.** `build_keymap_meta`
+  fell back to `ZMK_KEYMAP_LEN` when the selected layout had `keys_len==0`, but `build_keymap_data`
+  used `layout->keys_len` unconditionally. When the *selected* physical layout exposes no keys
+  (e.g. a synthetic layout gets selected over the shield's real one), `key_count` became `0`,
+  `data_size` became `0`, and AA6 returned an empty payload — so the app saw valid meta but no
+  keys and rendered a blank panel. Both now share `pick_keymap_layout()`, which prefers the
+  selected layout but falls back to the first layout that actually has keys, and only then to a
+  synthetic linear layout of `ZMK_KEYMAP_LEN` keys. This also recovers real key coordinates when
+  the real layout exists but was not the selected one.
+
 ## [1.3.1] — 2026-11-28
 
 **PATCH** release — fixes the KBP 1.3 `KeymapData` payload introduced in 1.3.0, which rendered

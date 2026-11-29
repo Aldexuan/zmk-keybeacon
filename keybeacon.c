@@ -518,19 +518,38 @@ static uint8_t kbp_behavior_id_from_dev(const char *dev) {
     return KBP_BHV_UNKNOWN;
 }
 
-static uint16_t build_keymap_data(uint8_t *buf, uint16_t max_len) {
+/* Pick the physical layout to serialize. Prefer the selected one, but only if
+ * it actually carries key coordinates; otherwise fall back to the first layout
+ * that has keys. Returns NULL when no layout exposes any keys (callers then use
+ * a synthetic linear layout of ZMK_KEYMAP_LEN keys). This keeps build_keymap_data
+ * and build_keymap_meta byte-consistent — a mismatch there produces a populated
+ * KeymapMeta with an empty KeymapData (blank viewer). */
+static const struct zmk_physical_layout *pick_keymap_layout(void) {
     struct zmk_physical_layout const *const *layouts = NULL;
     size_t layout_count = zmk_physical_layouts_get_list(&layouts);
-    int sel = zmk_physical_layouts_get_selected();
-    const struct zmk_physical_layout *layout = NULL;
-    if (sel >= 0 && (size_t)sel < layout_count && layouts) {
-        layout = layouts[sel];
+    if (!layouts || layout_count == 0) {
+        return NULL;
     }
+    int sel = zmk_physical_layouts_get_selected();
+    if (sel >= 0 && (size_t)sel < layout_count && layouts[sel] &&
+        layouts[sel]->keys_len > 0) {
+        return layouts[sel];
+    }
+    for (size_t i = 0; i < layout_count; i++) {
+        if (layouts[i] && layouts[i]->keys_len > 0) {
+            return layouts[i];
+        }
+    }
+    return NULL;
+}
+
+static uint16_t build_keymap_data(uint8_t *buf, uint16_t max_len) {
+    const struct zmk_physical_layout *layout = pick_keymap_layout();
 
     uint8_t key_count = 0;
     uint8_t layer_count = 0;
 
-    if (layout) {
+    if (layout && layout->keys_len > 0) {
         key_count = (uint8_t)layout->keys_len;
     } else {
         key_count = (uint8_t)ZMK_KEYMAP_LEN;
@@ -605,11 +624,9 @@ static uint8_t build_keymap_meta(uint8_t *meta_buf, const uint8_t *data_buf, uin
     uint8_t layer_count = 0;
     uint16_t key_count = 0;
 
-    struct zmk_physical_layout const *const *layouts = NULL;
-    size_t layout_count = zmk_physical_layouts_get_list(&layouts);
-    int sel = zmk_physical_layouts_get_selected();
-    if (sel >= 0 && (size_t)sel < layout_count && layouts && layouts[sel]->keys_len > 0) {
-        key_count = (uint16_t)layouts[sel]->keys_len;
+    const struct zmk_physical_layout *layout = pick_keymap_layout();
+    if (layout && layout->keys_len > 0) {
+        key_count = (uint16_t)layout->keys_len;
     } else {
         key_count = (uint16_t)ZMK_KEYMAP_LEN;
     }
