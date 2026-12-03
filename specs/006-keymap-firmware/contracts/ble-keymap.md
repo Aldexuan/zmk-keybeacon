@@ -50,6 +50,22 @@ static ssize_t read_keymap_data(struct bt_conn *conn,
 
 `bt_gatt_attr_read` automatically handles READ_BLOB offset slicing; no manual chunking is required.
 
+### 已知缺陷（2026-11-28 实机验证）
+
+本节记录实机（TOTEM，模块 v1.3.2）验证后发现的两个问题，详见
+`../findings.md`。在修复并 bump KBP 版本之前，本契约的以下两处描述**不可依赖**：
+
+1. **`key_entry` 实际是 12 字节，不是 10 字节。**
+   固件 `__packed` 结构体为 `int16 x,y` + `uint8 w,h` + `int16 r,rx,ry`，
+   合计 12 字节，并已有 `BUILD_ASSERT` 锁定。所有按 10 字节计算的偏移与总长都是错的。
+   TOTEM 38 键 4 层的实际总长为 `12*38 + 5*4*38 = 1216` 字节。
+
+2. **单个 ATT 属性最大 512 字节，`offset` 切片救不了超长 payload。**
+   `bt_gatt_attr_read` 的 `offset` 只能切片一次 read transaction，无法让单个属性返回
+   超过 512 字节。1216 > 512，因此当前设计读不全 binding 表
+   （实机只拿到 512 字节，`binding_entry` 段截断在第 12 条）。
+   需要分页协议（候选方案见 `findings.md` 问题 2），属于 KBP 1.4 变更。
+
 ### Kconfig
 
 ```kconfig

@@ -40,9 +40,9 @@
 
 - [ ] T020 在 `keybeacon.c` 的 KEYMAP 块中声明：`keymap_data_buf[CONFIG_ZMK_KEYBEACON_KEYMAP_MAX_BYTES]`、`keymap_data_len`
 - [ ] T021 实现 `build_keymap_data(data_buf, max_len)`：
-  - Segment 1：遍历 `physical_layout` Devicetree 节点，序列化每个 `key_entry`（x/y/w/h/r/rx/ry，10 字节）；节点缺失时使用线性回退
+  - Segment 1：遍历 `physical_layout` Devicetree 节点，序列化每个 `key_entry`（x/y/w/h/r/rx/ry，**12 字节**，不是原先写的 10 字节）；节点缺失时使用线性回退
   - Segment 2：双重循环 layer × key，调用 `zmk_keymap_layer_binding(layer, pos)`，将 `.behavior_dev` 字符串映射到 `behavior_id` 枚举，序列化 `binding_entry`（5 字节）；未识别 behavior 以 `0xFF` 标记
-- [ ] T022 实现 `read_keymap_data()` READ handler：`bt_gatt_attr_read(conn, attr, buf, len, offset, keymap_data_buf, keymap_data_len)`（ATT READ_BLOB offset 由 `bt_gatt_attr_read` 自动处理）
+- [ ] T022 实现 `read_keymap_data()` READ handler：`bt_gatt_attr_read(conn, attr, buf, len, offset, keymap_data_buf, keymap_data_len)`（ATT READ_BLOB offset 由 `bt_gatt_attr_read` 自动处理）。**注意：offset 只切片单次 read transaction，不能突破 512 字节属性值上限，见 T062**
 - [ ] T023 在 `SYS_INIT` 中注册 `build_keymap_payload()`（调用 `build_keymap_data` 后再调用 `build_keymap_meta`，保证 Meta 中的 CRC 对应已构建的 Data）
 - [ ] T024 在 `BT_GATT_SERVICE_DEFINE` 宏中追加 `AA440AA6` 特征声明
 
@@ -71,6 +71,23 @@
 - [ ] T050 在 `scripts/tests/` 中更新 fixture 和测试，覆盖 `compatibility.yaml` 中新增的三个 required_symbols（遵循现有 `scripts/tests/` 模式）
 - [ ] T051 运行 `python scripts/validate_compat.py` 确认无报错
 - [ ] T052 运行 `python scripts/update-readme-table.py`（如果存在），更新 README COMPAT 块
+
+---
+
+## Phase 7: 实机验证回归（2026-11-28 加入）
+
+**背景**：v1.3.2 烧录到 TOTEM 后，探针实测暴露两个新问题，详见
+[`findings.md`](./findings.md)。两者相互独立，必须都修。
+
+- [x] T060 **修正 `key_entry` 尺寸** — 10 → **12** 字节（`findings.md` 问题 2 的伴生错误）。固件已加 `BUILD_ASSERT(sizeof(struct key_entry) == 12)`；`data-model.md`、两份 `contracts/ble-keymap.md` 已勘误
+- [ ] T061 **问题 1：物理布局被 chosen 覆盖** — `USE_PHY_LAYOUTS` 要求 *不存在* `chosen zmk,matrix_transform`，而 TOTEM 的 `totem.dtsi` 三个 chosen 并存，导致 ZMK 合成一个无 `.keys` 的布局（`keys_len == 0`）→ `pick_keymap_layout()` 返回 NULL → 走等距方块回退。
+  - 键盘侧：`zmk-config-totem` 删除 `chosen` 里的 `zmk,matrix_transform = &default_transform;`（布局节点内部已 `transform = <&default_transform>` 引用同一 transform）
+  - 模块侧（防御）：布局不可用时增加 meta flag，让宿主能区分「真实布局」与「合成回退」，不再静默
+- [ ] T062 **问题 2：512 字节属性值上限** — 1216 字节的数据在单 characteristic 内物理上不可传。需引入分页协议（推荐：新增 `AA440AA7` 写游标 + 读 `AA6` 返回该页），属 KBP 1.4 MINOR 变更
+- [ ] T063 **探针补判据** — `keymap_probe_macos.py` 目前查不出问题 1。加入判据：`x == index*100 && w == 10 && h == 10` → 判定「物理布局未生效」并单独报错
+- [ ] T064 **回归验证** — 重新编译烧录后跑探针，同时确认：`w == h == 1`、`key[0] == (70,136,1,1,-1000,120,186)`、`AA6` 全量 1216 字节、`crc32` 与 app 缓存一致
+
+**Checkpoint**: T061 + T062 都完成前，键位图不可能正确显示——修好任一项只能得到「坐标对但数据缺一半」或「数据全但坐标是方块」。
 
 ---
 

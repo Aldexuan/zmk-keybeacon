@@ -4,14 +4,18 @@
 
 ## C 结构体定义
 
-### key_entry（10 字节，小端序）
+### key_entry（12 字节，小端序）
+
+> **勘误（2026-11-28）**：本文件原先写作 10 字节，与固件 `__packed` 结构体实际尺寸不符。
+> `int16 x,y` + `uint8 w,h` + `int16 r,rx,ry` = 2+2+1+1+2+2+2 = **12 字节**。
+> 固件已加 `BUILD_ASSERT(sizeof(struct key_entry) == 12)` 锁定该尺寸。
 
 ```c
 struct key_entry {
     int16_t  x;   /* 0.01u，键左上角 x */
     int16_t  y;   /* 0.01u，键左上角 y */
-    uint8_t  w;   /* 0.1u，宽 */
-    uint8_t  h;   /* 0.1u，高 */
+    uint8_t  w;   /* 0.1u，宽；DTS 的 width/100 */
+    uint8_t  h;   /* 0.1u，高；DTS 的 height/100 */
     int16_t  r;   /* 0.01°，旋转角（顺时针为正） */
     int16_t  rx;  /* 0.01u，旋转原点 x */
     int16_t  ry;  /* 0.01u，旋转原点 y */
@@ -99,18 +103,23 @@ enum kbp_behavior_id {
 ## KeymapData Payload 布局
 
 ```
-偏移 0：key_entry[0]           (10 字节)
-偏移 10：key_entry[1]          (10 字节)
+偏移 0：key_entry[0]           (12 字节)
+偏移 12：key_entry[1]          (12 字节)
 ...
-偏移 10*(N-1)：key_entry[N-1]  (10 字节，N = key_count)
+偏移 12*(N-1)：key_entry[N-1]  (12 字节，N = key_count)
 
-偏移 10*N：binding_entry[layer=0][key=0]   (5 字节)
-偏移 10*N+5：binding_entry[layer=0][key=1]
+偏移 12*N：binding_entry[layer=0][key=0]   (5 字节)
+偏移 12*N+5：binding_entry[layer=0][key=1]
 ...
 binding_entry[layer=L-1][key=N-1]           (layer 优先，逐 key 顺序)
 ```
 
-总字节数：`10 * key_count + 5 * layer_count * key_count`
+总字节数：`12 * key_count + 5 * layer_count * key_count`
+
+参考值（TOTEM，38 键 4 层）：`12*38 + 5*4*38 = 456 + 760 = 1216` 字节。
+
+> **注意**：1216 > 单个 ATT 属性值的 512 字节上限，见 `findings.md` 问题 2。
+> 当前设计无法在一个 characteristic 内完整传输，需要分页协议（KBP 1.4）。
 
 ## KeymapMeta Payload 布局
 
@@ -127,6 +136,9 @@ binding_entry[layer=L-1][key=N-1]           (layer 优先，逐 key 顺序)
 
 ## Linear Fallback（physical_layout 缺失）
 
+> **警告**：这是合成坐标，不是真实物理布局。实机已经出现过「静默走此分支导致键位图全错」，
+> 见 `findings.md` 问题 1。宿主目前无法区分真实布局与 C1 回退。
+
 ```c
 key_entry fallback = {
     .x  = (int16_t)(key_index * 100),
@@ -138,6 +150,9 @@ key_entry fallback = {
     .ry = 0,
 };
 ```
+
+判据：真实布局的 `w == h == 1`（DTS 里 `width/height = 100`，除以 100）。
+出现 `w == 10` 且 `x == index*100` 即说明走了本回退分支。
 
 ## compatibility.yaml 新增符号
 

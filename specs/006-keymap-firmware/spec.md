@@ -95,7 +95,7 @@ ergo 键盘（如 Dactyl、Totem）的旋转键，坐标和旋转角度在 `Keym
 
 - **KeymapMeta 特征**（UUID `AA440AA5-F5ED-4C48-84A1-8062D20D3D55`）：只读，轻量，含 CRC32 + 元信息；app 每次连接时读取用于缓存校验。
 - **KeymapData 特征**（UUID `AA440AA6-F5ED-4C48-84A1-8062D20D3D55`）：只读，分块，含完整物理布局 + keycode 表；仅在 CRC 变化时由 app 读取。
-- **key_entry**：每个物理键的坐标/尺寸/旋转，10 字节固定长度。
+- **key_entry**：每个物理键的坐标/尺寸/旋转，**12 字节**固定长度（原写 10 字节，实机验证后勘误）。
 - **binding_entry**：每个 layer 中每个键的 behavior 类型和参数，5 字节固定长度。
 - **behavior_id 枚举**：`KP=0x01, MT=0x02, LT=0x03, MO=0x04, TO=0x05, TOG=0x06, SL=0x07, SK=0x08, TRANS=0x09, NONE=0x0A, KEY_REPEAT=0x0B, GRESC=0x0C, CAPS_WORD=0x0D, KT=0x0E, TD=0x10, MACRO=0x11, MOD_MORPH=0x12, BT=0x20, OUT=0x21, RESET=0x22, BOOTLOADER=0x23, MKP=0x30, RGB=0x40, BL=0x41, EXT_POWER=0x42, SOFT_OFF=0x43, STUDIO_UNLOCK=0x44, UNKNOWN=0xFF`。
 
@@ -114,5 +114,16 @@ ergo 键盘（如 Dactyl、Totem）的旋转键，坐标和旋转角度在 `Keym
 - 本 feature 仅覆盖固件侧实现，app 侧由 `keybeacon` 仓库 `006-keymap-viewer` 覆盖，两侧通过 UUID 和 payload 格式对齐。
 - ZMK 版本锁定在现有 `west.yml` 指定的 commit，`physical_layout` 节点 API 在该版本已稳定。
 - `crc32` 函数来自 Zephyr 内核，不引入额外依赖。
-- 分块读取使用标准 BLE ATT `READ_BLOB` 协议（opcode 0x0C），无需自定义分块控制点。
+- 分块读取使用标准 BLE ATT `READ_BLOB` 协议（opcode 0x0C），无需自定义分块控制点。**⚠ 2026-11-28 实机验证推翻了这条假设**：READ_BLOB 的 offset 无法突破单属性 512 字节上限，1216 字节的 payload 读不全，详见 [`findings.md`](./findings.md) 问题 2。
 - Windows 客户端不在本 feature 范围内。
+
+## Errata / Field Findings
+
+实机验证（TOTEM，2026-11-28）发现两个独立缺陷，记录在 [`findings.md`](./findings.md)：
+
+| # | 问题 | 状态 |
+|---|------|------|
+| 1 | 物理布局被 `chosen zmk,matrix_transform` 覆盖，`keys_len == 0` → 坐标全部回退为等距方块 | 根因已证实，待修 |
+| 2 | 单 ATT 属性上限 512 字节，1216 字节 payload 只能读到前 512 | 根因已证实，需协议变更 |
+
+本文档中所有「10 字节 `key_entry`」「`offset` 可读全量 payload」的表述均已按实测结果勘误。

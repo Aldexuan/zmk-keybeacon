@@ -70,6 +70,17 @@ ZMK Studio（`zmk/physical_layouts.h`）已有读取这些节点的 C API，可�
 - 因此固件侧只需保持 payload 静态可寻址（全量 buffer 或流式生成均可）
 - **方案选择**：编译时将完整 payload 序列化为静态 buffer（`CONFIG_ZMK_KEYBEACON_KEYMAP_MAX_BYTES`，默认 4KB），在 `SYS_INIT` 阶段填充；keymap 变化时（ZMK 目前不支持运行时 keymap 修改）不需要动态更新
 
+> **勘误（2026-11-28，实机验证后）**：上面第三条结论只对 ATT MTU 成立，对
+> **属性值长度上限**不成立。Bluetooth Core Spec 规定单个 ATT 属性值最大
+> **512 octets**，`offset` 无法让一次 read 越过它。TOTEM 需要 1216 字节，实机只
+> 收到 512 字节（`binding_entry` 段截断在第 12 条中间）。
+>
+> 因此「静态 buffer + 靠 offset 自动切片」这套设计对 >512 字节的 payload
+> **不成立**，必须引入分页协议。详见 `findings.md` 问题 2。
+>
+> 另：`key_entry` 实际为 **12 字节**（不是本文件别处推测的更小尺寸），
+> 固件已用 `BUILD_ASSERT` 锁定。
+
 ### compatibility.yaml 新增符号
 
 006 需要在 `required_symbols` 中声明：
@@ -82,8 +93,8 @@ ZMK Studio（`zmk/physical_layouts.h`）已有读取这些节点的 C API，可�
 | 风险 | 决策 |
 |------|------|
 | `physical_layouts.h` API 在旧 ZMK 不存在 | `compatibility.yaml` 声明为 required；缺失时 fail-fast + 有意义的错误信息；`CONFIG_ZMK_KEYBEACON_KEYMAP` 自动依赖此 API |
-| Keymap payload 超过 ATT MTU | 静态 buffer 大小由 `CONFIG_ZMK_KEYBEACON_KEYMAP_MAX_BYTES`（Kconfig）控制，默认 4096；`bt_gatt_attr_read` 的 offset 参数自动切片 |
-| `physical_layout` 节点缺失（老 shield） | 回退为线性布局（x = i×100, y = 0, w = 10, h = 10, r = 0）|
+| Keymap payload 超过 ATT MTU | 静态 buffer 大小由 `CONFIG_ZMK_KEYBEACON_KEYMAP_MAX_BYTES`（Kconfig）控制，默认 4096；`bt_gatt_attr_read` 的 offset 参数自动切片。**⚠ 2026-11-28 勘误：仅对 MTU 成立，对 512 字节属性值上限不成立，见 findings.md 问题 2** |
+| `physical_layout` 节点缺失（老 shield） | 回退为线性布局（x = i×100, y = 0, w = 10, h = 10, r = 0）。**⚠ 2026-11-28：TOTEM 曾因 chosen `zmk,matrix_transform` 与 `zmk,physical-layout` 并存而静默走进此回退，见 findings.md 问题 1**|
 | 未知 behavior dev name | `behavior_id = 0xFF`，param1 = 低 16 位哈希，不阻塞其他键 |
 | module_version bump | 006 合并后 compatibility.yaml `module_version` 从 1.2.1 → 1.3.0（MINOR）|
 
