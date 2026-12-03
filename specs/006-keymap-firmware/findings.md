@@ -141,7 +141,7 @@ binding 表。宿主即使拿到正确的 key 坐标，也只能显示第一层�
 
 | 方案 | 做法 | 代价 |
 |------|------|------|
-| **A（推荐）游标分页** | 新增 `AA440AA7`（WRITE，2 字节 LE page offset）。宿主写 offset → 读 `AA6` 拿该页 ≤512 字节 → 循环到读空 | 多一个 characteristic；宿主多一次 write/read 往返 |
+| **A（已采纳）游标分页** | 新增 `AA440AA7`（WRITE，2 字节 LE page offset）。宿主写 offset → 读 `AA6` 拿该页 ≤512 字节 → 循环到读空 | 多一个 characteristic；宿主多一次 write/read 往返 |
 | B 多值拆分 | 把 payload 拆成 `AA6/AA8/AA9…` 多个只读 characteristic | GATT 表膨胀，布局变化时要改表结构 |
 
 **推荐 A**，理由：
@@ -150,10 +150,37 @@ binding 表。宿主即使拿到正确的 key 坐标，也只能显示第一层�
 - 页大小固定 512，宿主不需要关心 MTU
 - 向后兼容：老宿主不写游标就读 `AA6`，行为等同于当前（返回第 0 页），不会崩
 
-### 状态
+### 状态（2026-12-03 更新）
 
 - 根因：**已证实**（512 = 规范上限；截断点落在 12 字节结构中间，证明不是内容边界）
-- 修复：**设计未定**（方案 A/B 需拍板后再改 spec + 固件 + app 两端）
+- 修复：**已实现，待烧录验证**
+  - `AA440AA7` page cursor 已加入 `keybeacon.c`（WRITE only，2 字节 LE 偏移）
+  - `read_keymap_data` 按 `keymap_page_offset` 返回 ≤512 字节窗口
+  - 断开连接时游标归零，避免旧宿主继承到脏偏移
+  - 版本 bump 至 **1.4.0**（MINOR：向后兼容的增补）
+  - app 侧 `PagedReadHandler` 已实现 write→read 循环，`KeymapGoldenSampleTests`
+    锁定 512+512+192 的切页边界
+  - 探针已实现分页读取，并在 AA7 缺失时提示「快照为 pre-1.4 固件」
+
+---
+
+## 问题 1 的修复记录（2026-12-03）
+
+已修复，实机验证通过。
+
+**改动**：`zmk-config-totem/config/boards/shields/totem/totem.dtsi` 删除 `chosen` 中的
+`zmk,matrix_transform = &default_transform;`（commit `d37b241`）。
+
+**探针验证**（烧录后，`keymap_probe_macos.py`）：
+
+```
+key[0] x=70  y=136 w=1 h=1 r=-1000 rx=120 ry=186   ← 与 totem-layouts.dtsi 一致
+key[1] x=176 y=54  w=1 h=1 r=-400  rx=226 ry=104
+key[5] x=873 y=59  w=1 h=1 r=0     rx=0   ry=0
+```
+
+`w=h=1` 而非 `w=h=10` 是判定依据：只有真实布局分支才会产出 `width/100 = 1`。
+CRC 同时由 `0x5DD49D41` 变为 `0xB4E86DE9`，符合内容变化预期。
 
 ---
 

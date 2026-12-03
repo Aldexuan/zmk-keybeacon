@@ -19,6 +19,41 @@ All notable changes to the KeyBeacon Zephyr module are documented here. The modu
 Because consumers pin an exact tag, publishing a new version never affects an existing build
 until that consumer bumps its `revision`.
 
+## [1.4.0] — 2026-12-03
+
+**MINOR** release — adds a paged read path for `KeymapData` (AA6), because a single ATT attribute
+value cannot exceed 512 octets and a 38-key / 4-layer keymap already needs 1216.
+
+### Added
+
+- **`AA440AA7` page cursor (WRITE only, 2-byte little-endian byte offset).** A host writes an
+  offset into the `KeymapData` payload, then reads AA6 to receive the 512-byte window starting
+  there, repeating until a page comes back short. One new characteristic, no CCC, no notify.
+- The cursor resets to 0 on disconnect, so a host that does not know about AA7 never inherits a
+  stale offset from a previous session.
+
+### Compatibility
+
+- **Old hosts are unaffected.** Without any AA7 write the cursor stays at 0, so AA6 returns the
+  first 512 bytes — byte-for-byte what KBP 1.3 already did. No existing read changes meaning.
+- **New hosts detect paging by the presence of AA440AA7**, consistent with how KBP already gates
+  on characteristic presence rather than a version field. If AA7 is absent the firmware is
+  pre-1.4 and the payload is truncated at 512 bytes.
+- `KeymapMeta.crc32` still covers the *complete* payload, not the page, so cache validation is
+  unchanged.
+
+### Fixed
+
+- `key_entry` is 12 bytes, not 10. The struct was always 12 (`int16 x,y` + `uint8 w,h` +
+  `int16 r,rx,ry`); only the written contract said 10. A `BUILD_ASSERT` pins the size and the
+  docs are corrected.
+
+### Known limitations
+
+- The page cursor is global rather than per-connection. ZMK exposes one active host connection at
+  a time so this is sufficient in practice; two hosts paging the keymap simultaneously would
+  interleave pages.
+
 ## [1.3.2] — 2026-11-28
 
 **PATCH** release — fixes an empty `KeymapData` (AA6) read even though `KeymapMeta` (AA5)

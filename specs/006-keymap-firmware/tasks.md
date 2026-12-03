@@ -80,12 +80,14 @@
 [`findings.md`](./findings.md)。两者相互独立，必须都修。
 
 - [x] T060 **修正 `key_entry` 尺寸** — 10 → **12** 字节（`findings.md` 问题 2 的伴生错误）。固件已加 `BUILD_ASSERT(sizeof(struct key_entry) == 12)`；`data-model.md`、两份 `contracts/ble-keymap.md` 已勘误
-- [ ] T061 **问题 1：物理布局被 chosen 覆盖** — `USE_PHY_LAYOUTS` 要求 *不存在* `chosen zmk,matrix_transform`，而 TOTEM 的 `totem.dtsi` 三个 chosen 并存，导致 ZMK 合成一个无 `.keys` 的布局（`keys_len == 0`）→ `pick_keymap_layout()` 返回 NULL → 走等距方块回退。
-  - 键盘侧：`zmk-config-totem` 删除 `chosen` 里的 `zmk,matrix_transform = &default_transform;`（布局节点内部已 `transform = <&default_transform>` 引用同一 transform）
-  - 模块侧（防御）：布局不可用时增加 meta flag，让宿主能区分「真实布局」与「合成回退」，不再静默
-- [ ] T062 **问题 2：512 字节属性值上限** — 1216 字节的数据在单 characteristic 内物理上不可传。需引入分页协议（推荐：新增 `AA440AA7` 写游标 + 读 `AA6` 返回该页），属 KBP 1.4 MINOR 变更
-- [ ] T063 **探针补判据** — `keymap_probe_macos.py` 目前查不出问题 1。加入判据：`x == index*100 && w == 10 && h == 10` → 判定「物理布局未生效」并单独报错
-- [ ] T064 **回归验证** — 重新编译烧录后跑探针，同时确认：`w == h == 1`、`key[0] == (70,136,1,1,-1000,120,186)`、`AA6` 全量 1216 字节、`crc32` 与 app 缓存一致
+- [x] T061 **问题 1：物理布局被 chosen 覆盖** — `USE_PHY_LAYOUTS` 要求 *不存在* `chosen zmk,matrix_transform`，而 TOTEM 的 `totem.dtsi` 三个 chosen 并存，导致 ZMK 合成一个无 `.keys` 的布局（`keys_len == 0`）→ `pick_keymap_layout()` 返回 NULL → 走等距方块回退。
+  - 键盘侧：`zmk-config-totem` 删除 `chosen` 里的 `zmk,matrix_transform = &default_transform;`（`d37b241`）
+  - **实机已验证**：`key[0] x=70 y=136 w=1 h=1 r=-1000 rx=120 ry=186`
+  - 模块侧（防御）：布局不可用时增加 meta flag — **未做**，见 T065
+- [x] T062 **问题 2：512 字节属性值上限** — 新增 `AA440AA7`（WRITE only，2 字节 LE 字节偏移）；`read_keymap_data` 按游标返回 ≤512 字节窗口；断开时游标归零。KBP **1.4.0** MINOR
+- [x] T063 **探针补判据** — `keymap_probe_macos.py` 已实现分页读取；新增 `_looks_synthetic()` 判据（`x == index*100 && w == h == 10 && r == rx == ry == 0`）→ 单独报「坐标是合成网格回退」
+- [ ] T064 **回归验证** — 烧录 v1.4.0 后跑探针，确认 `AA6` 全量 1216 字节、坐标仍为真实值
+- [ ] T065（可选）**布局回退可观测性** — 在 `KeymapMeta` 增加 flag 位区分「真实布局」与「合成回退」，让宿主不必靠启发式判断。属 KBP 1.5 变更，本轮不做
 
 **Checkpoint**: T061 + T062 都完成前，键位图不可能正确显示——修好任一项只能得到「坐标对但数据缺一半」或「数据全但坐标是方块」。
 

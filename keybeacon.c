@@ -84,6 +84,10 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
     BT_UUID_DECLARE_128(BT_UUID_128_ENCODE(0xAA440AA5, 0xF5ED, 0x4C48, 0x84A1, 0x8062D20D3D55))
 #define KEYBEACON_DATA_UUID \
     BT_UUID_DECLARE_128(BT_UUID_128_ENCODE(0xAA440AA6, 0xF5ED, 0x4C48, 0x84A1, 0x8062D20D3D55))
+/* KBP 1.4 page cursor: WRITE-only 2-byte little-endian byte offset into the
+ * KeymapData payload. See the paging block below for why it exists. */
+#define KEYBEACON_CURSOR_UUID \
+    BT_UUID_DECLARE_128(BT_UUID_128_ENCODE(0xAA440AA7, 0xF5ED, 0x4C48, 0x84A1, 0x8062D20D3D55))
 #endif
 
 /* ================================================================== */
@@ -110,6 +114,10 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 /*   only, no CCC): appended last when KEYMAP=y, after AA4 when both  */
 /*   are enabled. Each occupies 2 attr slots (chrc decl + value).     */
 /*   No KBP_ATTR_AA5/AA6 macros needed (no notify).                   */
+/*                                                                    */
+/*   AA7 (KBP 1.4 page cursor, WRITE only, no CCC): one attr slot     */
+/*   (chrc decl + value, no CCC), appended after AA6 when KEYMAP=y.   */
+/*   No KBP_ATTR_AA7 macro needed (no notify).                        */
 /* ================================================================== */
 
 #if IS_ENABLED(CONFIG_ZMK_KEYBEACON_CONNECTIVITY)
@@ -487,6 +495,25 @@ static uint16_t keymap_data_len;
 static uint8_t keymap_meta_buf[256];
 static uint8_t keymap_meta_len;
 
+/* KBP 1.4 paging.
+ *
+ * A single ATT attribute value is capped at 512 octets by the Bluetooth Core
+ * Spec. `bt_gatt_attr_read`'s `offset` argument slices one read transaction; it
+ * cannot lift that ceiling. A 38-key/4-layer keymap already needs
+ * 12*38 + 5*4*38 = 1216 bytes, so the payload must be served as pages.
+ *
+ * The host writes a byte offset to AA7, then reads AA6 to get the 512-byte
+ * window starting there, repeating until a page comes back short. Hosts that
+ * never write AA7 read from offset 0, which is exactly the pre-1.4 behaviour —
+ * a partial payload rather than an error.
+ *
+ * The cursor is global (not per-connection) and is reset on disconnect. ZMK
+ * keyboards expose one active host connection at a time, so this is sufficient;
+ * two hosts reading the keymap concurrently would interleave pages. */
+#define KEYMAP_PAGE_SIZE 512
+
+static uint16_t keymap_page_offset;
+
 static uint8_t kbp_behavior_id_from_dev(const char *dev) {
     if (!dev) return KBP_BHV_UNKNOWN;
     if (strstr(dev, "behavior_key_press"))       return KBP_BHV_KP;
@@ -682,8 +709,59 @@ static ssize_t read_keymap_meta(struct bt_conn *conn, const struct bt_gatt_attr 
 static ssize_t read_keymap_data(struct bt_conn *conn, const struct bt_gatt_attr *attr,
                                 void *buf, uint16_t len, uint16_t offset) {
     ensure_keymap_payload();
-    return bt_gatt_attr_read(conn, attr, buf, len, offset, keymap_data_buf, keymap_data_len);
+
+    uint16_t start = keymap_page_offset;
+    if (start > keymap_data_len) {
+        start = keymap_data_len;
+    }
+    uint16_t remaining = (uint16_t)(keymap_data_len - start);
+    uint16_t page_len = MIN(remaining, (uint16_t)KEYMAP_PAGE_SIZE);
+
+    /* `offset` here is the ATT-level blob offset *within the page*; the payload
+     * offset already moved to `start` via the AA7 write. Hosts that let
+     * CoreBluetooth / BlueZ issue Read Blob requests get the whole page. */
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, keymap_data_buf + start, page_len);
 }
+
+static ssize_t write_keymap_cursor(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+                                   const void *buf, uint16_t len, uint16_t offset, uint8_t flags) {
+    ARG_UNUSED(conn);
+    ARG_UNUSED(attr);
+    ARG_UNUSED(flags);
+
+    if (offset != 0) {
+        return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
+    }
+    if (len != sizeof(uint16_t)) {
+        return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+    }
+
+    uint16_t requested;
+    memcpy(&requested, buf, sizeof(requested));
+
+    ensure_keymap_payload();
+    /* An offset exactly at the end is legal and yields an empty page, which the
+     * host uses as the loop terminator. Anything past it is a host bug — reject
+     * loudly instead of silently wrapping. */
+    if (requested > keymap_data_len) {
+        return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
+    }
+
+    keymap_page_offset = requested;
+    return len;
+}
+
+/* A stale cursor would make a host that does not know about AA7 silently read
+ * page N instead of page 0, so reset it whenever a link drops. */
+static void keymap_cursor_reset_on_disconnect(struct bt_conn *conn, uint8_t reason) {
+    ARG_UNUSED(conn);
+    ARG_UNUSED(reason);
+    keymap_page_offset = 0;
+}
+
+BT_CONN_CB_DEFINE(keymap_cursor_conn_cb) = {
+    .disconnected = keymap_cursor_reset_on_disconnect,
+};
 
 #endif /* CONFIG_ZMK_KEYBEACON_KEYMAP */
 
@@ -729,6 +807,10 @@ BT_GATT_SERVICE_DEFINE(keybeacon_svc,
                            BT_GATT_CHRC_READ,
                            BT_GATT_PERM_READ,
                            read_keymap_data, NULL, NULL),
+    BT_GATT_CHARACTERISTIC(KEYBEACON_CURSOR_UUID,
+                           BT_GATT_CHRC_WRITE,
+                           BT_GATT_PERM_WRITE,
+                           NULL, write_keymap_cursor, NULL),
 #endif
 );
 
