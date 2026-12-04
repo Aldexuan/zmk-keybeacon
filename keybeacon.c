@@ -514,34 +514,53 @@ static uint8_t keymap_meta_len;
 
 static uint16_t keymap_page_offset;
 
+/* behavior_dev is the devicetree node name (DEVICE_DT_NAME falls back to
+ * DT_NODE_FULL_NAME when no `label` property exists), e.g. "key_press" or
+ * "mod_tap" — NOT the C symbol name "behavior_key_press". Exact strcmp is
+ * required: "key_press" is a suffix of "mouse_key_press", so a substring
+ * match would misclassify mouse bindings.
+ *
+ * Custom user behaviors (e.g. a hold-tap named "gif") have arbitrary node
+ * names and stay UNKNOWN; the keymap display shows "?" for those. */
 static uint8_t kbp_behavior_id_from_dev(const char *dev) {
     if (!dev) return KBP_BHV_UNKNOWN;
-    if (strstr(dev, "behavior_key_press"))       return KBP_BHV_KP;
-    if (strstr(dev, "behavior_hold_tap"))        return KBP_BHV_MT;
-    if (strstr(dev, "behavior_momentary_layer")) return KBP_BHV_MO;
-    if (strstr(dev, "behavior_to_layer"))        return KBP_BHV_TO;
-    if (strstr(dev, "behavior_toggle_layer"))    return KBP_BHV_TOG;
-    if (strstr(dev, "behavior_sticky_layer"))    return KBP_BHV_SL;
-    if (strstr(dev, "behavior_sticky_key"))      return KBP_BHV_SK;
-    if (strstr(dev, "behavior_transparent"))     return KBP_BHV_TRANS;
-    if (strstr(dev, "behavior_none"))            return KBP_BHV_NONE;
-    if (strstr(dev, "behavior_key_repeat"))      return KBP_BHV_KEY_REPEAT;
-    if (strstr(dev, "behavior_gresc"))           return KBP_BHV_GRESC;
-    if (strstr(dev, "behavior_caps_word"))       return KBP_BHV_CAPS_WORD;
-    if (strstr(dev, "behavior_key_toggle"))      return KBP_BHV_KT;
-    if (strstr(dev, "behavior_tap_dance"))       return KBP_BHV_TD;
-    if (strstr(dev, "behavior_macro"))           return KBP_BHV_MACRO;
-    if (strstr(dev, "behavior_mod_morph"))       return KBP_BHV_MOD_MORPH;
-    if (strstr(dev, "behavior_bluetooth"))       return KBP_BHV_BT;
-    if (strstr(dev, "behavior_outputs"))         return KBP_BHV_OUT;
-    if (strstr(dev, "behavior_sys_reset"))       return KBP_BHV_RESET;
-    if (strstr(dev, "behavior_bootloader"))      return KBP_BHV_BOOTLOADER;
-    if (strstr(dev, "behavior_mouse_key_press")) return KBP_BHV_MKP;
-    if (strstr(dev, "behavior_rgb_underglow"))   return KBP_BHV_RGB;
-    if (strstr(dev, "behavior_backlight"))       return KBP_BHV_BL;
-    if (strstr(dev, "behavior_ext_power"))       return KBP_BHV_EXT_POWER;
-    if (strstr(dev, "behavior_soft_off"))        return KBP_BHV_SOFT_OFF;
-    if (strstr(dev, "behavior_studio_unlock"))   return KBP_BHV_STUDIO_UNLOCK;
+    static const struct { const char *node; uint8_t id; } map[] = {
+        { "key_press",        KBP_BHV_KP },
+        { "mod_tap",          KBP_BHV_MT },
+        { "layer_tap",        KBP_BHV_LT },
+        { "momentary_layer",  KBP_BHV_MO },
+        { "to_layer",         KBP_BHV_TO },
+        { "toggle_layer",     KBP_BHV_TOG },
+        { "sticky_layer",     KBP_BHV_SL },
+        { "sticky_key",       KBP_BHV_SK },
+        { "transparent",      KBP_BHV_TRANS },
+        { "none",             KBP_BHV_NONE },
+        { "key_repeat",       KBP_BHV_KEY_REPEAT },
+        { "grave_escape",     KBP_BHV_GRESC },
+        { "caps_word",        KBP_BHV_CAPS_WORD },
+        { "key_toggle",       KBP_BHV_KT },
+        { "tap_dance",        KBP_BHV_TD },
+        { "macro_tap",        KBP_BHV_MACRO },
+        { "macro_press",      KBP_BHV_MACRO },
+        { "macro_release",    KBP_BHV_MACRO },
+        { "macro_pause_for_release", KBP_BHV_MACRO },
+        { "macro_wait_time",  KBP_BHV_MACRO },
+        { "macro_tap_time",   KBP_BHV_MACRO },
+        { "mod_morph",        KBP_BHV_MOD_MORPH },
+        { "bluetooth",        KBP_BHV_BT },
+        { "outputs",          KBP_BHV_OUT },
+        { "sysreset",         KBP_BHV_RESET },
+        { "bootload",         KBP_BHV_BOOTLOADER },
+        { "mouse_key_press",  KBP_BHV_MKP },
+        { "rgb_ug",           KBP_BHV_RGB },
+        { "bcklight",         KBP_BHV_BL },
+        { "extpower",         KBP_BHV_EXT_POWER },
+        { "z_so_off",         KBP_BHV_SOFT_OFF },
+        { "studio_unlock",    KBP_BHV_STUDIO_UNLOCK },
+    };
+    for (size_t i = 0; i < ARRAY_SIZE(map); i++) {
+        if (strcmp(dev, map[i].node) == 0) return map[i].id;
+    }
     return KBP_BHV_UNKNOWN;
 }
 
@@ -599,8 +618,8 @@ static uint16_t build_keymap_data(uint8_t *buf, uint16_t max_len) {
             const struct zmk_key_physical_attrs *kp = &layout->keys[k];
             ke.x  = kp->x;
             ke.y  = kp->y;
-            ke.w  = (uint8_t)(kp->width / 100);
-            ke.h  = (uint8_t)(kp->height / 100);
+            ke.w  = (uint8_t)(kp->width / 10);
+            ke.h  = (uint8_t)(kp->height / 10);
 #if IS_ENABLED(CONFIG_ZMK_PHYSICAL_LAYOUT_KEY_ROTATION)
             ke.r  = kp->r;
             ke.rx = kp->rx;
