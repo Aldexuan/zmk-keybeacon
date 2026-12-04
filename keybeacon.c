@@ -262,12 +262,11 @@ static void conn_build_payload(uint8_t *buf) {
      *   commit 860e53b3, 2024-03-27). cmake/zmk_compat.cmake probes
      *   app/include/zmk/endpoints.h for the legacy name and defines
      *   ZMK_KEYBEACON_HAS_LEGACY_ENDPOINT when found.
+     struct zmk_endpoint_instance ep = zmk_endpoints_selected();
+
      */
-#if defined(ZMK_KEYBEACON_HAS_LEGACY_ENDPOINT)
     struct zmk_endpoint_instance ep = zmk_endpoints_selected();
-#else
-    struct zmk_endpoint_instance ep = zmk_endpoint_get_selected();
-#endif
+
     switch (ep.transport) {
     case ZMK_TRANSPORT_USB:
         output_endpoint = 1;
